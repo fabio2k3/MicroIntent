@@ -1,0 +1,10 @@
+{
+  "pipelines": [
+    {"name": "lexical+null", "decider": "lexical", "extractor": "null"},
+    {
+      "name": "cascade(lexical,lexical)+hybrid(null,null)",
+      "decider": {"name": "cascade", "kwargs": {"primary": {"name": "lexical"}, "fallback": {"name": "lexical", "kwargs": {"use_train": false}}, "threshold": 0.3}},
+      "extractor": {"name": "hybrid", "kwargs": {"primary": {"name": "null"}, "fallback": {"name": "null"}}}
+    }
+  ]
+}

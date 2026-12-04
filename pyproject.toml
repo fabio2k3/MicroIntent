@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "microintent"
+version = "0.1.0"
+description = "Banco de pruebas: detección de intención + extracción de parámetros para tool calling"
+requires-python = ">=3.10"
+dependencies = []  # el núcleo es Python puro a propósito
+
+[project.optional-dependencies]
+ml = [
+  "torch",
+  "transformers",
+  "sentence-transformers",
+  "setfit",
+  "gliner",
+  "peft",
+  "datasets",
+]
+dev = ["pytest"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
