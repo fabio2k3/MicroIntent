@@ -2,7 +2,7 @@
 
     Decider      ->  Decision      (qué herramienta)
     Extractor    ->  Extraction    (valores crudos de los parámetros)
-    Orchestrator ->  Result        (la salida estructurada O(u) del enunciado)
+    BusinessLogic ->  Result       (la salida estructurada O(u) del enunciado)
 
 Además: ``Context`` (lo que se sabe aparte de la consulta) y ``Example`` (una fila del dataset).
 """
@@ -14,19 +14,24 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from .memory import UserProfile
+from .provenance import PROV_ANSWER, PROV_DEFAULT, PROV_MEMORY, PROV_MESSAGE, PROVENANCES  # noqa: F401
 
 
 @dataclass
 class Context:
-    """Información disponible además del texto de la consulta.
+    """Información disponible además del texto de la consulta, para la lógica de negocio.
+
+    Los componentes de comprensión (``Decider``, ``Extractor``, ``JointModel``) NO reciben este
+    contexto: ``Pipeline`` les pasa siempre un ``Context()`` vacío, porque la NLU interpreta solo el
+    mensaje actual (no ve la memoria ni la conversación). La memoria la usa únicamente la lógica de negocio (``BusinessLogic``).
 
     Atributos
     ---------
     profile : UserProfile | None
-        Datos almacenados del usuario con los que el orquestador puede completar parámetros
+        Datos almacenados del usuario con los que la lógica de negocio puede completar parámetros
         antes de preguntar. ``None`` si no hay perfil.
     history : list[str]
-        Turnos previos de la conversación (reservado; los componentes pueden ignorarlo).
+        Turnos previos de la conversación (reservado).
     """
     profile: Optional[UserProfile] = None
     history: List[str] = field(default_factory=list)
@@ -68,7 +73,7 @@ class Extraction:
     """Salida de la etapa 2 (``Extractor``): valores CRUDOS de los parámetros de una herramienta.
 
     "Crudo" significa tal como aparece en el texto o como lo infiere el modelo, sin normalizar:
-    la normalización, el relleno desde el perfil y la validación son trabajo del orquestador.
+    la normalización, el relleno desde el perfil y la validación son trabajo dla lógica de negocio.
     Un parámetro que el extractor no encuentra simplemente no aparece (no se inventa).
 
     Atributos
@@ -80,12 +85,18 @@ class Extraction:
     spans : dict[str, tuple[int, int]]
         Posición ``[inicio, fin)`` en la consulta del texto de cada valor, para los extractores
         que extraen fragmentos (opcional).
+    references : dict[str, str]
+        Referencias a información guardada que el usuario menciona en vez de dar el valor
+        (``{parámetro: expresión}``, p. ej. una expresión tipo "lo de siempre"). El extractor solo
+        las DETECTA; resolverlas contra la memoria es trabajo de ``BusinessLogic``. Opcional:
+        un extractor que no las soporta las deja vacías.
     meta : dict
         Datos auxiliares libres.
     """
     values: Dict[str, Any] = field(default_factory=dict)
     confidences: Dict[str, float] = field(default_factory=dict)
     spans: Dict[str, Tuple[int, int]] = field(default_factory=dict)
+    references: Dict[str, str] = field(default_factory=dict)
     meta: Dict[str, Any] = field(default_factory=dict)
 
 
@@ -109,10 +120,15 @@ class Result:
         (el primero es el que se pregunta primero).
     invalid : dict[str, str]
         Parámetros que SÍ tenían un valor pero no pasó la validación: ``{parámetro: motivo}``.
+    ambiguous : dict[str, list]
+        Parámetros cuyo valor la resolución de entidades no pudo decidir: ``{parámetro: candidatos}``.
+        Esos parámetros NO están en ``args`` y cuentan como faltantes (hay que preguntar cuál).
     question : str | None
         Pregunta de aclaración por el parámetro más crítico de ``missing`` (``None`` si no falta nada).
     provenance : dict[str, str]
-        De dónde salió cada argumento de ``args``: ``"query"`` (la consulta) o ``"profile"`` (el perfil).
+        De dónde salió cada argumento de ``args``; uno de ``PROVENANCES``: ``"message"``, ``"answer"``,
+        ``"memory"`` o ``"default"``. Los valores que NO dijo el usuario (``memory`` y ``default``)
+        son los que una política de diálogo querría confirmar antes de ejecutar.
     trace : dict
         Salidas intermedias (``Decision``, ``Extraction``) para depurar. No forma parte de la salida lógica.
     """
@@ -121,6 +137,7 @@ class Result:
     args: Dict[str, Any] = field(default_factory=dict)
     missing: List[str] = field(default_factory=list)
     invalid: Dict[str, str] = field(default_factory=dict)
+    ambiguous: Dict[str, List[Any]] = field(default_factory=dict)
     question: Optional[str] = None
     provenance: Dict[str, str] = field(default_factory=dict)
     trace: Dict[str, Any] = field(default_factory=dict)
