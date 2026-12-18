@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Dict, List, Sequence
 
 from .contracts import Context, Example, load_jsonl
+from .dialogues import DialogueExample, load_dialogues
 from .memory import UserProfile, load_profiles
 from .schema import ToolCatalog
 
@@ -28,6 +29,10 @@ class Domain:
 
     def split(self, name: str) -> List[Example]:
         return load_jsonl(self.root / f"{name}.jsonl")
+
+    def dialogues(self, name: str) -> List[DialogueExample]:
+        """Diálogos de evaluación de ``<name>.jsonl`` (ver ``dialogues.py``)."""
+        return load_dialogues(self.root / f"{name}.jsonl")
 
     def context(self, ex: Example) -> Context:
         return Context(profile=self.profiles.get(ex.profile_id) if ex.profile_id else None)
