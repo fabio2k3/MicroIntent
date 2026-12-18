@@ -8,9 +8,12 @@ Reglas del contrato (para que las comparaciones sean justas):
   * Un Decider NO extrae argumentos; un Extractor NO decide la herramienta
     (recibe la herramienta ya elegida).
   * Los Extractor devuelven valores CRUDOS. Normalizar, completar desde el
-    perfil, validar y preguntar lo que falta es trabajo del Orchestrator,
+    perfil, validar y preguntar lo que falta es trabajo de BusinessLogic,
     idéntico para todos los pipelines.
   * Si un componente no encuentra un slot, NO lo incluye (no inventa).
+  * Los tres son NLU: interpretan SOLO el mensaje actual. No ven la memoria del usuario ni la
+    conversación: ``Pipeline`` y el runner les pasan siempre un ``Context()`` vacío (el argumento
+    ``ctx`` se conserva en la firma por compatibilidad). La memoria la usa solo BusinessLogic.
   * ``fit`` es opcional (las técnicas zero-shot lo dejan vacío).
   * ``cost_info`` reporta lo que el componente sabe de su costo (parámetros,
     dispositivo, ...). La latencia la mide el runner desde afuera.

@@ -1,55 +1,49 @@
-"""Pipeline = (Decider + Extractor) o JointModel, más el Orchestrator común."""
+"""Pipeline de UNA pasada = NLU (decider + extractor, o joint) + lógica de negocio.
+
+Es la ruta con la que se evalúan las técnicas de las etapas 1 y 2 (un mensaje -> ``Result``).
+El diálogo de varios turnos (DST, política, NLG) vive en ``dialogue.DialogueSystem``, que
+reutiliza esta misma NLU y esta misma lógica de negocio.
+"""
 from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Sequence
 
-from .contracts import Context, Decision, Example, Extraction, Result
+from .business import BusinessLogic
+from .contracts import Context, Example, Result
 from .interfaces import Component, Decider, Extractor, JointModel
-from .orchestrator import Orchestrator
+from .nlu import NLU
 from .schema import ToolCatalog
 
 
 class Pipeline:
     def __init__(self, catalog: ToolCatalog, decider: Optional[Decider] = None,
                  extractor: Optional[Extractor] = None, joint: Optional[JointModel] = None,
-                 name: str = "pipeline") -> None:
-        if joint is None and (decider is None or extractor is None):
-            raise ValueError("Pipeline necesita (decider y extractor) o un joint")
-        if joint is not None and (decider is not None or extractor is not None):
-            raise ValueError("usa joint O (decider + extractor), no ambos")
+                 name: str = "pipeline", business: Optional[BusinessLogic] = None) -> None:
         self.catalog = catalog
+        self.nlu = NLU(catalog, decider, extractor, joint)
         self.decider, self.extractor, self.joint = decider, extractor, joint
-        self.orchestrator = Orchestrator(catalog)
+        self.business = business or BusinessLogic(catalog)
         self.name = name
 
     def components(self) -> List[Component]:
-        return [c for c in (self.decider, self.extractor, self.joint) if c is not None]
+        return self.nlu.components()
 
     def fit(self, train: Sequence[Example], dev: Optional[Sequence[Example]] = None) -> None:
-        for c in self.components():
-            c.fit(train, self.catalog, dev)
+        self.nlu.fit(train, dev)
 
     def run(self, query: str, ctx: Optional[Context] = None) -> Result:
+        """Procesa una consulta. ``ctx`` (perfil del usuario) lo usa SOLO la lógica de negocio:
+        la NLU recibe siempre un contexto vacío (interpreta únicamente el mensaje)."""
         ctx = ctx or Context()
-        extraction: Optional[Extraction] = None
-        if self.joint is not None:
-            decision, extraction = self.joint.predict(query, self.catalog, ctx)
-        else:
-            assert self.decider is not None and self.extractor is not None
-            decision = self.decider.decide(query, self.catalog, ctx)
-
-        if decision.tool is not None and decision.tool not in self.catalog:
-            decision = Decision(None, decision.confidence, decision.scores,
-                                {**decision.meta, "unknown_tool": decision.tool})
-        if decision.is_oos:
-            return Result(status="oos", trace={"decision": decision})
-
-        if extraction is None:
-            assert self.extractor is not None
-            extraction = self.extractor.extract(query, self.catalog.get(decision.tool), ctx)
-        res = self.orchestrator.finalize(decision.tool, extraction.values, ctx.profile)
-        res.trace = {"decision": decision, "extraction": extraction}
+        interp = self.nlu.interpret(query)
+        if interp.decision.is_oos:
+            return Result(status="oos", trace={"decision": interp.decision})
+        extraction = interp.extraction
+        assert extraction is not None
+        res = self.business.finalize(interp.decision.tool, extraction.values, ctx.profile,  # type: ignore[arg-type]
+                                     references=extraction.references)
+        res.trace = {"decision": interp.decision, "extraction": extraction}
         return res
 
     def cost_info(self) -> Dict[str, Any]:
-        return {c.name: c.cost_info() for c in self.components()}
+        return self.nlu.cost_info()

@@ -10,6 +10,7 @@ Extensiones respecto al enunciado (necesarias para la etapa 3, orquestación):
     - ``Param.memory_key``  : de qué clave del perfil del usuario se puede completar el valor.
     - ``Param.question`` / ``Param.priority`` : cómo y en qué orden se pregunta si falta.
     - ``Param.synonyms``    : formas superficiales alternativas de un valor ``enum``.
+    - ``Param.default``     : valor por defecto del parámetro (v_0(s)), igual para todos los usuarios.
     - ``Tool.examples``     : frases semilla opcionales (útiles para routers por embeddings).
 """
 from __future__ import annotations
@@ -61,7 +62,7 @@ class Param:
         canónico, ``{valor_canónico: [sinónimo, ...]}``. Al normalizar, un sinónimo se convierte
         en su valor canónico.
     memory_key : str | None
-        Si no es ``None``, y la consulta no trae este parámetro, el orquestador intenta completarlo
+        Si no es ``None``, y la consulta no trae este parámetro, la lógica de negocio intenta completarlo
         con ``UserProfile.data[memory_key]`` antes de preguntarle al usuario.
     question : str | None
         Pregunta de aclaración (plantilla determinista) que se formula si este parámetro falta.
@@ -69,6 +70,13 @@ class Param:
     priority : int
         Criticidad para decidir qué preguntar primero cuando faltan varios (cola de prioridad):
         menor número = se pregunta antes. Los empates se resuelven por orden de declaración.
+    default : Any | None
+        Valor por defecto v_0(s): lo que se asume si el usuario no lo dice y la memoria tampoco
+        lo aporta. Es parte del esquema, por lo tanto igual para todos los usuarios (a diferencia
+        de ``memory_key``, que es específico de cada usuario). Debe ser válido para el tipo del
+        parámetro: ``ToolCatalog`` lo comprueba al construirse. Un valor tomado del defecto lleva
+        la procedencia ``"default"`` en ``Result.provenance``. ``None`` = sin valor por defecto.
+        Orden de relleno: mensaje > memoria del usuario > defecto.
     """
 
     name: str
@@ -80,6 +88,7 @@ class Param:
     memory_key: Optional[str] = None
     question: Optional[str] = None
     priority: int = 100
+    default: Optional[Any] = None
 
     def __post_init__(self) -> None:
         if self.type not in PARAM_TYPES:
@@ -89,11 +98,13 @@ class Param:
         self.enum = tuple(self.enum)
 
     def json_schema(self) -> Dict[str, Any]:
-        """Este parámetro como fragmento de JSON Schema (``{"type", "description", ["enum"]}``)."""
+        """Este parámetro como fragmento de JSON Schema (``{"type", "description", ["enum"], ["default"]}``)."""
         t = {"string": "string", "integer": "integer", "number": "number", "enum": "string"}[self.type]
         d: Dict[str, Any] = {"type": t, "description": self.description}
         if self.type == "enum":
             d["enum"] = list(self.enum)
+        if self.default is not None:
+            d["default"] = self.default
         return d
 
 
@@ -164,7 +175,7 @@ class ToolCatalog:
     (todas las técnicas lo reciben completo).
 
     Es la fuente de verdad del problema: los deciders lo usan para saber entre qué elegir, los
-    extractores para saber qué slots buscar y el orquestador para validar y calcular los faltantes.
+    extractores para saber qué slots buscar y la lógica de negocio para validar y calcular los faltantes.
 
     Parámetros
     ----------
@@ -178,6 +189,15 @@ class ToolCatalog:
         names = [t.name for t in tools]
         if len(set(names)) != len(names):
             raise ValueError("nombres de herramienta duplicados")
+        from .validation import normalize_value  # import tardío: validation importa este módulo
+
+        for t in tools:  # un defecto inválido se detecta al construir el catálogo, no en producción
+            for p in t.params:
+                if p.default is not None:
+                    try:
+                        normalize_value(p, p.default)
+                    except ValueError as e:
+                        raise ValueError(f"valor por defecto inválido en {t.name}.{p.name}: {e}") from None
         self.domain = domain
         self._tools: Dict[str, Tool] = {t.name: t for t in tools}
 

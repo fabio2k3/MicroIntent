@@ -4,7 +4,7 @@ con datos generados por un LLM teacher.
     python scripts/validate_dataset.py --data <carpeta_del_dominio>
 
 Comprueba: herramienta existente, slots que pertenecen a la herramienta y son válidos,
-gold (args/missing) idéntico a lo que da el orquestador con los slots dados, spans que
+gold (args/missing) idéntico a lo que da la lógica de negocio con los slots dados, spans que
 coinciden con el valor, duplicados y fuga de consultas entre splits.
 """
 from __future__ import annotations
@@ -17,7 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from toolrouter.data import SPLITS, Domain  # noqa: E402
-from toolrouter.orchestrator import Orchestrator  # noqa: E402
+from toolrouter.business import BusinessLogic  # noqa: E402
 from toolrouter.text import norm_text  # noqa: E402
 from toolrouter.validation import normalize_value  # noqa: E402
 
@@ -29,7 +29,7 @@ def main() -> int:
     a = ap.parse_args()
 
     dom = Domain.load(a.data)
-    orch = Orchestrator(dom.catalog)
+    orch = BusinessLogic(dom.catalog)
     errors, owner = [], {}
     for sp in a.splits:
         if not (dom.root / f"{sp}.jsonl").exists():
@@ -60,7 +60,7 @@ def main() -> int:
                 errors.append(f"{where}: slots que no son de {r.tool}: {sorted(bad)}")
             res = orch.finalize(r.tool, r.slots, dom.profiles.get(r.profile_id) if r.profile_id else None)
             if res.args != r.args:
-                errors.append(f"{where}: args gold != orquestador({r.slots})")
+                errors.append(f"{where}: args gold != business({r.slots})")
             if set(res.missing) != set(r.missing):
                 errors.append(f"{where}: missing gold {r.missing} != {res.missing}")
             for name, (s, e) in r.spans.items():

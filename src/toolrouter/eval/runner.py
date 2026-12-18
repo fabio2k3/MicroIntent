@@ -6,7 +6,7 @@
 Para cada pipeline reporta:
   decider   : etapa 1 aislada (accuracy, macro-F1, OOS, recall@3, latencia)
   extractor : etapa 2 aislada con la herramienta GOLD (F1 de slots, latencia)
-  pipeline  : extremo a extremo con el orquestador común (exact match, faltantes, "inventó", latencia)
+  pipeline  : extremo a extremo con la lógica de negocio común (exact match, faltantes, "inventó", latencia)
 
 La config puede traer "decider"+"extractor" o un "joint". Los joints se evalúan por
 etapas mediante los adaptadores as_decider()/as_extractor() (con force_tool = gold).
@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from .. import registry
-from ..contracts import Example
+from ..contracts import Context, Example
 from ..data import Domain, few_shot_subset
 from ..pipeline import Pipeline
 from .cost import timed_map
@@ -44,15 +44,19 @@ def eval_pipeline_spec(spec: Dict[str, Any], domain: Domain, train: List[Example
     decider = pipe.decider or pipe.joint.as_decider()  # type: ignore[union-attr]
     extractor = pipe.extractor or pipe.joint.as_extractor(cat)  # type: ignore[union-attr]
 
+    # La NLU (etapas 1 y 2) interpreta solo el mensaje: contexto vacío. El perfil lo usa solo la
+    # lógica de negocio, dentro de pipe.run (igual que en producción).
+    nlu_ctx = Context()
+
     # --- etapa 1
-    decs, lat1 = timed_map(lambda e: decider.decide(e.query, cat, domain.context(e)), test)
+    decs, lat1 = timed_map(lambda e: decider.decide(e.query, cat, nlu_ctx), test)
     gold_tools = [e.tool for e in test]
     s1 = intent_metrics(gold_tools, [d.tool for d in decs], cat)
     s1["recall_at_3"] = recall_at_k(gold_tools, [d.ranked() for d in decs], 3)
 
     # --- etapa 2 (con herramienta gold)
     in_dom = [e for e in test if e.tool is not None]
-    exts, lat2 = timed_map(lambda e: extractor.extract(e.query, cat.get(e.tool), domain.context(e)), in_dom)
+    exts, lat2 = timed_map(lambda e: extractor.extract(e.query, cat.get(e.tool), nlu_ctx), in_dom)
     s2 = slot_metrics(in_dom, [x.values for x in exts], cat)
 
     # --- extremo a extremo
