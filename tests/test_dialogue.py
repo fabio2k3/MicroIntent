@@ -134,3 +134,37 @@ def test_state_is_per_conversation_not_per_system(catalog):
     s.step("enviar 500 a ana", a)
     out = s.step("consultar saldo", b)  # otra conversación: no hay pregunta abierta
     assert out.act.kind == ACT_EXECUTE and a.status == STATUS_ACTIVE and a.tool == "tool_t"
+
+
+# ---------------------------------------------------------------- NLU con componentes parciales
+def test_nlu_with_a_single_component_and_chained_mode(catalog):
+    from toys import KwDecider, ReExtractor
+
+    from toolrouter import NLU, MissingComponentError
+    only_dec, only_ext = NLU(catalog, decider=KwDecider()), NLU(catalog, extractor=ReExtractor())
+    both = NLU(catalog, decider=KwDecider(), extractor=ReExtractor())
+
+    assert only_dec.detect("enviar 5 a ana").tool == "tool_t" and not only_dec.can_extract
+    assert only_ext.extract("enviar 5 a ana", "tool_t").values["dest"] == "ana" and not only_ext.can_detect
+    with pytest.raises(MissingComponentError):
+        only_dec.extract("x", "tool_t")
+    with pytest.raises(MissingComponentError):
+        only_ext.detect("x")
+    with pytest.raises(MissingComponentError):
+        only_dec.interpret("x")
+    with pytest.raises(ValueError):
+        NLU(catalog)
+
+    i = both.interpret("enviar 5 a ana")  # decider -> extractor
+    assert i.decision.tool == "tool_t" and i.extraction.values["dest"] == "ana"
+    assert both.interpret("hola").extraction is None  # OOS: el extractor no corre
+
+
+def test_pipeline_and_dialogue_still_require_both_stages(catalog):
+    from toys import KwDecider
+
+    from toolrouter import NLU, DialogueStateTracker, Pipeline
+    with pytest.raises(ValueError):
+        Pipeline(catalog, decider=KwDecider())
+    with pytest.raises(ValueError):
+        DialogueStateTracker(NLU(catalog, decider=KwDecider()))

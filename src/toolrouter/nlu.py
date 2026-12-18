@@ -5,7 +5,12 @@ función sin memoria: no ve el perfil del usuario ni la conversación (siempre r
 ``Context()`` vacío). Interpretar una respuesta corta ("la de ...") usando la última pregunta del
 sistema es trabajo del DST, que llama a esta clase con la herramienta ya conocida.
 
-Se construye con (decider + extractor) o con un JointModel (una sola pasada para ambas etapas).
+Se construye con cualquiera de estas combinaciones:
+  * solo un decider      -> solo se puede ``detect`` (etapa 1 aislada);
+  * solo un extractor    -> solo se puede ``extract`` (etapa 2 aislada, con la herramienta dada);
+  * decider + extractor  -> además ``interpret``, que los encadena: decider -> extractor;
+  * un JointModel        -> las tres operaciones, con una sola pasada del modelo en ``interpret``.
+Pedir una operación para la que falta el componente lanza ``MissingComponentError``.
 """
 from __future__ import annotations
 
@@ -24,16 +29,35 @@ class Interpretation:
     extraction: Optional[Extraction] = None
 
 
+class MissingComponentError(RuntimeError):
+    """Se pidió a la NLU una operación para la que no tiene el componente necesario."""
+
+
 class NLU:
     def __init__(self, catalog: ToolCatalog, decider: Optional[Decider] = None,
                  extractor: Optional[Extractor] = None, joint: Optional[JointModel] = None) -> None:
-        if joint is None and (decider is None or extractor is None):
-            raise ValueError("NLU necesita (decider y extractor) o un joint")
+        if joint is None and decider is None and extractor is None:
+            raise ValueError("NLU necesita al menos un decider, un extractor o un joint")
         if joint is not None and (decider is not None or extractor is not None):
-            raise ValueError("usa joint O (decider + extractor), no ambos")
+            raise ValueError("usa joint O (decider y/o extractor), no ambos")
         self.catalog = catalog
         self.decider, self.extractor, self.joint = decider, extractor, joint
         self._ctx = Context()  # la NLU interpreta solo el mensaje: contexto siempre vacío
+
+    @property
+    def can_detect(self) -> bool:
+        """``True`` si puede hacer la etapa 1 (hay decider o joint)."""
+        return self.decider is not None or self.joint is not None
+
+    @property
+    def can_extract(self) -> bool:
+        """``True`` si puede hacer la etapa 2 (hay extractor o joint)."""
+        return self.extractor is not None or self.joint is not None
+
+    @property
+    def is_complete(self) -> bool:
+        """``True`` si puede hacer ambas etapas (necesario para ``interpret``, el pipeline y el diálogo)."""
+        return self.can_detect and self.can_extract
 
     def components(self) -> List[Component]:
         return [c for c in (self.decider, self.extractor, self.joint) if c is not None]
@@ -53,21 +77,26 @@ class NLU:
         return decision
 
     def detect(self, message: str) -> Decision:
-        """Etapa 1: ¿qué herramienta pide el mensaje (o ninguna)?"""
+        """Etapa 1: ¿qué herramienta pide el mensaje (o ninguna)? Usa solo el decider."""
         if self.joint is not None:
             return self._sanitize(self.joint.predict(message, self.catalog, self._ctx)[0])
-        assert self.decider is not None
+        if self.decider is None:
+            raise MissingComponentError("esta NLU no tiene decider: no puede detectar la herramienta")
         return self._sanitize(self.decider.decide(message, self.catalog, self._ctx))
 
     def extract(self, message: str, tool_name: str) -> Extraction:
-        """Etapa 2 con la herramienta ya conocida (p. ej. la de la tarea abierta)."""
+        """Etapa 2 con la herramienta ya conocida (p. ej. la de la tarea abierta). Usa solo el extractor."""
         if self.joint is not None:
             return self.joint.predict(message, self.catalog, self._ctx, force_tool=tool_name)[1]
-        assert self.extractor is not None
+        if self.extractor is None:
+            raise MissingComponentError("esta NLU no tiene extractor: no puede extraer valores")
         return self.extractor.extract(message, self.catalog.get(tool_name), self._ctx)
 
     def interpret(self, message: str) -> Interpretation:
-        """Etapas 1 y 2 sobre un mensaje nuevo. Con un joint es una sola pasada del modelo."""
+        """Etapas 1 y 2 encadenadas (decider -> extractor) sobre un mensaje nuevo; el extractor solo
+        corre si la herramienta no es OOS. Con un joint es una sola pasada del modelo."""
+        if not self.is_complete:
+            raise MissingComponentError("interpret necesita decider y extractor (o un joint)")
         if self.joint is not None:
             decision, extraction = self.joint.predict(message, self.catalog, self._ctx)
             decision = self._sanitize(decision)

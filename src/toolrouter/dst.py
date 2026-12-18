@@ -55,6 +55,8 @@ class TrackerConfig:
 class DialogueStateTracker:
     def __init__(self, nlu: NLU, classifier: Optional[ReplyClassifier] = None,
                  config: Optional[TrackerConfig] = None) -> None:
+        if not nlu.is_complete:
+            raise ValueError("el DST necesita una NLU con decider y extractor (o un joint)")
         self.nlu = nlu
         self.catalog = nlu.catalog
         self.classifier = classifier or LexicalReplyClassifier()

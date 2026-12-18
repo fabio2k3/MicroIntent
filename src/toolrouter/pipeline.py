@@ -21,6 +21,8 @@ class Pipeline:
                  name: str = "pipeline", business: Optional[BusinessLogic] = None) -> None:
         self.catalog = catalog
         self.nlu = NLU(catalog, decider, extractor, joint)
+        if not self.nlu.is_complete:
+            raise ValueError("Pipeline necesita (decider y extractor) o un joint")
         self.decider, self.extractor, self.joint = decider, extractor, joint
         self.business = business or BusinessLogic(catalog)
         self.name = name
