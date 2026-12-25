@@ -20,7 +20,7 @@ class GeminiExtractor(Extractor):
     def __init__(self, model="gemini-3.5-flash-lite", max_retries=5, min_interval_s=0.0):
         self.model = model
         self.max_retries = max_retries
-        self.min_interval_s = min_interval_s  # separación mínima entre llamadas (cuota)
+        self.min_interval_s = min_interval_s  
         self._client = None
         self._last_call = 0.0
 
@@ -50,7 +50,6 @@ class GeminiExtractor(Extractor):
                 )
                 return response, (time.perf_counter() - t0) * 1000
             except Exception as e:
-                # Un fallo de la API no es "no hay parámetros": si persiste, se propaga.
                 if getattr(e, "code", None) not in RETRYABLE or attempt == self.max_retries:
                     raise
                 time.sleep(min(60, 2 ** (attempt + 1)))
@@ -73,7 +72,6 @@ class GeminiExtractor(Extractor):
             if not isinstance(values, dict) or not isinstance(references, dict):
                 raise ValueError("'values' y 'references' deben ser objetos")
         except (json.JSONDecodeError, TypeError, ValueError, AttributeError):
-            # Salida mal formada: cuenta como fallo del modelo, sin detener la evaluación.
             meta["parse_error"] = response.text
             return Extraction(meta=meta)
 
@@ -90,5 +88,4 @@ class GeminiExtractor(Extractor):
         return Extraction(values=values, references=references, meta=meta)
 
     def cost_info(self):
-        return {"provider": "Google Gemini API", "model": self.model,
-                "device": "cloud", "trainable": False}
+        return {"provider": "Google Gemini API", "model": self.model, "device": "cloud", "trainable": False}
